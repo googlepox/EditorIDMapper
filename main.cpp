@@ -29,14 +29,22 @@ static bool Cmd_GetRuntimeEditorID_Execute(COMMAND_ARGS)
         FormID = BaseObject->refID;
 
     const char* EditorID = EditorIDMapper::ReverseLookup(FormID);
-    if (EditorID == NULL && BaseObject)
-        EditorID = BaseObject->GetEditorID();
-
-    if (EditorID == NULL && BaseObject)
-        EditorID = BaseObject->GetEditorID2();
-
-    if (EditorID == NULL && BaseObject)
-        EditorID = BaseObject->GetEditorName();
+    if (EditorID == NULL)
+    {
+        TESForm* fallbackForm = BaseObject ? BaseObject : thisObj;
+        if (fallbackForm)
+        {
+            if (fallbackForm->IsReference())
+            {
+                TESObjectREFR* refr = OBLIVION_CAST(fallbackForm, TESForm, TESObjectREFR);
+                if (refr && refr->baseForm)
+                    fallbackForm = refr->baseForm;
+            }
+            EditorID = fallbackForm->GetEditorID();
+            if (EditorID == NULL)
+                EditorID = fallbackForm->GetEditorID2();
+        }
+    }
 
     if (EditorID == NULL)
         g_strVarIntfc->Assign(PASS_COMMAND_ARGS, "");
@@ -78,6 +86,7 @@ CommandInfo kCommandInfo_GetRuntimeEditorID =
 void MessageHandler(OBSEMessagingInterface::Message* msg)
 {
 
+    EditorIDMapper::MessageHandler(msg);
     if (!msg)
         return;
 
@@ -86,6 +95,8 @@ void MessageHandler(OBSEMessagingInterface::Message* msg)
     {
         auto* data = static_cast<EditorIDMapper::QueryData*>(msg->data);
         data->formID = g_editorIDMap.Lookup(data->editorID);
+
+        return;
     }
 
     if (msg->type == EditorIDMapper::kMessage_ReverseQuery)
@@ -104,11 +115,10 @@ void MessageHandler(OBSEMessagingInterface::Message* msg)
 
     if (msg->type == EditorIDMapper::kMessage_RequestReady)
     {
-        if (EditorIDMapper::s_ready)
+        if (EditorIDMapper::IsReady())
         {
-            _MESSAGE("EditorIDMapper: replying to ready request");
 
-            EditorIDMapper::s_msgIntfc->Dispatch(
+            g_msgIntfc->Dispatch(
                 g_pluginHandle,
                 EditorIDMapper::kMessage_Ready,
                 nullptr,
@@ -116,6 +126,26 @@ void MessageHandler(OBSEMessagingInterface::Message* msg)
                 nullptr
             );
         }
+        return;
+    }
+    if (msg->type == EditorIDMapper::kMessage_RequestREID)
+    {
+        EditorIDMapper::REIDInteropData* Data = (EditorIDMapper::REIDInteropData*)msg->data;
+
+        if (Data)
+        {
+            const char* EditorID = g_editorIDMap.ReverseLookup(Data->FormID);
+            if (EditorID)
+            {
+                Data->HasEditorID = true;
+                strcpy_s(Data->EditorIDBuffer, Data->kBufferSize, EditorID);
+            }
+            else
+            {
+                Data->HasEditorID = false;
+            }
+        }
+        return;
     }
 }
 
@@ -153,7 +183,10 @@ extern "C"
         _MESSAGE("EditorIDMapper Query");
 
         info->infoVersion = PluginInfo::kInfoVersion;
-        info->name = "EditorIDMapper";
+
+        g_pluginHandle = obse->GetPluginHandle();
+        //info->name = "EditorIDMapper";
+        info->name = "REID";
         info->version = 1;
 
         if (obse->isEditor)
@@ -164,19 +197,27 @@ extern "C"
 
         if (obse->oblivionVersion != OBLIVION_VERSION)
             return false;
-
         EditorIDMapper_Install();
 
-        return true;
-    }
+        if (obse->isEditor)
+        {
+            _MESSAGE("EditorIDMapper: running in editor mode, skipping runtime initialization");
+            _MESSAGE("EditorIDMapper loaded successfully");
+            return true;
+        }
 
-    bool OBSEPlugin_Load(const OBSEInterface* obse)
-    {
-        _MESSAGE("EditorIDMapper Load");
-
-        g_pluginHandle = obse->GetPluginHandle();
-
-        obse->RegisterCommand(&kCommandInfo_GetRuntimeEditorID);
+        g_scriptIntfc = (OBSEScriptInterface*)obse->QueryInterface(kInterface_Script);
+        if (!g_scriptIntfc)
+        {
+            _ERROR("EditorIDMapper: script interface not found");
+            return false;
+        }
+        g_strVarIntfc = (OBSEStringVarInterface*)obse->QueryInterface(kInterface_StringVar);
+        if (!g_strVarIntfc)
+        {
+            _ERROR("EditorIDMapper: string var interface not found");
+            return false;
+        }
 
         g_msgIntfc = (OBSEMessagingInterface*)obse->QueryInterface(kInterface_Messaging);
         if (!g_msgIntfc)
@@ -185,6 +226,19 @@ extern "C"
             return false;
         }
         g_msgIntfc->RegisterListener(g_pluginHandle, "OBSE", MessageHandlerOBSE);
+
+        return true;
+    }
+
+    bool OBSEPlugin_Load(const OBSEInterface* obse)
+    {
+        _MESSAGE("EditorIDMapper Load");
+
+        obse->SetOpcodeBase(0x2740);
+        obse->RegisterTypedCommand(&kCommandInfo_GetRuntimeEditorID, kRetnType_String);
+
+
+        EditorIDMapper::Init(g_msgIntfc, g_pluginHandle);
 
         _MESSAGE("EditorIDMapper loaded successfully");
         return true;

@@ -1,6 +1,7 @@
 #include "EditorIDMapper.h"
 
 #include "obse/GameAPI.h"
+#include "obse/Utilities.h"
 #include "obse_common/SafeWrite.h"
 
 #include <algorithm>
@@ -13,6 +14,13 @@
 EditorIDMap g_editorIDMap;
 
 static const char g_emptyString[] = "";
+
+// ============================================================
+//  Game internal EditorID table
+// ============================================================
+
+const void* g_EditorIDTable = (const void*)0x00B06164;
+const UInt32 kNiTStringPointerMap_Add = 0x00412D30;
 
 // ============================================================
 //  EditorIDMap implementation
@@ -36,8 +44,14 @@ void EditorIDMap::Capture(const char* editorID, TESForm* form)
     formList.push_back(form);
 
     // Point the FormID map at the stable key inside m_editorIDMap
-    const std::string* keyPtr = &m_editorIDMap.find(lower)->first;
+    const std::string keyPtr = m_editorIDMap.find(lower)->first;
     m_formIDMap[form->refID] = keyPtr;
+
+    // Also add to the game's internal EditorID table so console commands like PlaceAtMe can resolve EditorIDs
+    UInt32 length = strlen(editorID);
+    char* allocString = (char*)FormHeap_Allocate(length + 1);
+    strcpy_s(allocString, length + 1, editorID);
+    ThisStdCall(kNiTStringPointerMap_Add, (void*)g_EditorIDTable, allocString, form);
 }
 
 UInt32 EditorIDMap::Lookup(const char* editorID) const
@@ -72,7 +86,7 @@ const char* EditorIDMap::ReverseLookup(UInt32 formID) const
 {
     auto it = m_formIDMap.find(formID);
     if (it == m_formIDMap.end()) return nullptr;
-    return it->second->c_str();
+    return it->second.c_str();
 }
 
 // ============================================================

@@ -53,6 +53,9 @@ namespace EditorIDMapper
 
     static const UInt32 kMessage_RequestReady = 'EMRR';
 
+    // Backwards compatibility with REID
+    static const UInt32 kMessage_RequestREID = 'EDID';
+
 
     // ---- Interop struct used for both query types ----
 
@@ -60,6 +63,17 @@ namespace EditorIDMapper
     {
         const char* editorID;   // in  (Query) / out (ReverseQuery)
         UInt32      formID;     // out (Query) / in  (ReverseQuery)
+    };
+
+    // For backwards compatibility with REID
+    struct REIDInteropData
+    {
+        static const UInt32			kBufferSize = 0x200;
+
+        UInt32						FormID;
+
+        bool						HasEditorID;
+        char						EditorIDBuffer[kBufferSize];
     };
 
     // ---- Client state ----
@@ -77,7 +91,6 @@ namespace EditorIDMapper
         if (msg && msg->type == kMessage_Ready)
         {
             s_ready = true;
-            _MESSAGE("EditorIDMapper: received ready signal");
         }
     }
 
@@ -88,7 +101,7 @@ namespace EditorIDMapper
     {
         s_msgIntfc = msgIntfc;
         s_pluginHandle = pluginHandle;
-
+        s_ready = true;
     }
 
 
@@ -99,15 +112,14 @@ namespace EditorIDMapper
     {
         if (!s_msgIntfc)
         {
-            _MESSAGE("EditorIDMapper: messaging interface missing");
+            _MESSAGE("EditorIDMapper: FATAL - s_msgIntfc is NULL. Current s_ready: %d", s_ready);
         }
 
         if (!s_ready)
         {
             _MESSAGE("EditorIDMapper: Lookup before ready");
-            return 0;
         }
-
+        bool isReady = s_ready && s_msgIntfc;
         return s_ready && s_msgIntfc != nullptr;
     }
 
@@ -137,8 +149,8 @@ namespace EditorIDMapper
 
     inline const char* ReverseLookup(UInt32 formID)
     {
-        if (!IsReady()) return nullptr;
-
+        if (!IsReady())
+            return nullptr;
         QueryData data = { nullptr, formID };
         s_msgIntfc->Dispatch(s_pluginHandle, kMessage_ReverseQuery,
             &data, sizeof(QueryData), nullptr);

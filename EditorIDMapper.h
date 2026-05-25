@@ -9,6 +9,16 @@
 #include <vector>
 
 // ============================================================
+//  Game internal EditorID table
+// ============================================================
+
+// BSTCaseInsensitiveStringMap<TESForm*>* - used by console commands to resolve EditorIDs
+extern const void* g_EditorIDTable;
+
+// NiTStringPointerMap::Add(this, const char* key, TESForm* value)
+extern const UInt32 kNiTStringPointerMap_Add;
+
+// ============================================================
 //  EditorIDMap
 //  Internal bidirectional map maintained by EditorIDMapper.dll
 // ============================================================
@@ -34,7 +44,7 @@ private:
     std::unordered_map<std::string, std::vector<TESForm*>> m_editorIDMap;
 
     // formID -> pointer into m_editorIDMap key (stable, never reallocated)
-    std::unordered_map<UInt32, const std::string*>         m_formIDMap;
+    std::unordered_map<UInt32, std::string> m_formIDMap;
 };
 
 extern EditorIDMap g_editorIDMap;
