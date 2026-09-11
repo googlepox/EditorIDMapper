@@ -115,12 +115,7 @@ namespace EditorIDMapper
             _MESSAGE("EditorIDMapper: FATAL - s_msgIntfc is NULL. Current s_ready: %d", s_ready);
         }
 
-        if (!s_ready)
-        {
-            _MESSAGE("EditorIDMapper: Lookup before ready");
-        }
-        bool isReady = s_ready && s_msgIntfc;
-        return s_ready && s_msgIntfc != nullptr;
+        return s_msgIntfc != nullptr;
     }
 
     // ---- Lookup: EditorID -> FormID ----
