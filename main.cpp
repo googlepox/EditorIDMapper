@@ -28,7 +28,7 @@ static bool Cmd_GetRuntimeEditorID_Execute(COMMAND_ARGS)
     else if (BaseObject)
         FormID = BaseObject->refID;
 
-    const char* EditorID = EditorIDMapper::ReverseLookup(FormID);
+    const char* EditorID = g_editorIDMap.ReverseLookup(FormID);
     if (EditorID == NULL)
     {
         TESForm* fallbackForm = BaseObject ? BaseObject : thisObj;
@@ -59,9 +59,41 @@ static bool Cmd_GetRuntimeEditorID_Execute(COMMAND_ARGS)
     return true;
 }
 
+static bool Cmd_GetRuntimeForm_Execute(COMMAND_ARGS)
+{
+    UInt32* refResult = (UInt32*)result;
+    *refResult = 0;
+
+    char editorID[512];
+    if (!g_scriptIntfc->ExtractArgsEx(paramInfo, arg1, opcodeOffsetPtr, scriptObj, eventList, &editorID))
+        return true;
+
+    if (editorID[0] == '\0')
+        return true;
+
+    UInt32 formID = g_editorIDMap.Lookup(editorID);
+    TESForm* form = NULL;
+    if (formID != 0)
+        form = LookupFormByID(formID);
+    if (form)
+    {
+        *refResult = form->refID;
+
+        if (IsConsoleMode())
+            Console_Print("Form: 0x%08X (%s)", form->refID, editorID);
+    }
+
+    return true;
+}
+
 static ParamInfo kParams_GetRuntimeEditorID[1] =
 {
     {	"base object",	kParamType_InventoryObject,	1	},
+};
+
+static ParamInfo kParams_GetRuntimeForm[1] =
+{
+    {	"editorID",	kParamType_String,	1	},
 };
 
 CommandInfo kCommandInfo_GetRuntimeEditorID =
@@ -77,11 +109,19 @@ CommandInfo kCommandInfo_GetRuntimeEditorID =
     Cmd_GetRuntimeEditorID_Execute
 };
 
-// ============================================================
-//  Message handler
-//  Handles synchronous Query and ReverseQuery from other plugins.
-//  Also handles OBSE lifecycle messages.
-// ============================================================
+CommandInfo kCommandInfo_GetRuntimeForm =
+{
+    "GetRuntimeForm",
+    "",
+    0,
+    "Returns the form from an editorID",
+    0,
+    1,
+    kParams_GetRuntimeForm,
+
+    Cmd_GetRuntimeForm_Execute
+};
+
 
 void MessageHandler(OBSEMessagingInterface::Message* msg)
 {
@@ -170,11 +210,6 @@ void MessageHandlerOBSE(OBSEMessagingInterface::Message* msg)
     }
 }
 
-
-// ============================================================
-//  Plugin entry points
-// ============================================================
-
 extern "C"
 {
 
@@ -185,7 +220,6 @@ extern "C"
         info->infoVersion = PluginInfo::kInfoVersion;
 
         g_pluginHandle = obse->GetPluginHandle();
-        //info->name = "EditorIDMapper";
         info->name = "REID";
         info->version = 1;
 
@@ -236,6 +270,7 @@ extern "C"
 
         obse->SetOpcodeBase(0x2740);
         obse->RegisterTypedCommand(&kCommandInfo_GetRuntimeEditorID, kRetnType_String);
+        obse->RegisterTypedCommand(&kCommandInfo_GetRuntimeForm, kRetnType_Form);
 
 
         EditorIDMapper::Init(g_msgIntfc, g_pluginHandle);
