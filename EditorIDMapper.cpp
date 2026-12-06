@@ -26,6 +26,8 @@ const UInt32 kNiTStringPointerMap_Add = 0x00412D30;
 //  EditorIDMap implementation
 // ============================================================
 
+static UInt32 g_orcWeatherTarget = 0;
+
 std::string EditorIDMap::ToLower(const char* s)
 {
     std::string out(s);
@@ -38,20 +40,19 @@ void EditorIDMap::Capture(const char* editorID, TESForm* form)
 {
     if (!editorID || !editorID[0] || !form) return;
 
-    std::string lower = ToLower(editorID);
+    auto& formList = m_editorIDMap[ToLower(editorID)];
+    if (std::find(formList.begin(), formList.end(), form) == formList.end())
+    {
+        formList.push_back(form);
+        
+        // Also add to the game's internal EditorID table so console commands like PlaceAtMe can resolve EditorIDs
+        UInt32 length = strlen(editorID);
+        char* allocString = (char*)FormHeap_Allocate(length + 1);
+        strcpy_s(allocString, length + 1, editorID);
+        ThisStdCall(kNiTStringPointerMap_Add, (void*)g_EditorIDTable, allocString, form);
+    }
 
-    auto& formList = m_editorIDMap[lower];
-    formList.push_back(form);
-
-    // Point the FormID map at the stable key inside m_editorIDMap
-    const std::string keyPtr = m_editorIDMap.find(lower)->first;
-    m_formIDMap[form->refID] = keyPtr;
-
-    // Also add to the game's internal EditorID table so console commands like PlaceAtMe can resolve EditorIDs
-    UInt32 length = strlen(editorID);
-    char* allocString = (char*)FormHeap_Allocate(length + 1);
-    strcpy_s(allocString, length + 1, editorID);
-    ThisStdCall(kNiTStringPointerMap_Add, (void*)g_EditorIDTable, allocString, form);
+    m_formIDMap[form->refID] = editorID;
 }
 
 UInt32 EditorIDMap::Lookup(const char* editorID) const
@@ -161,22 +162,27 @@ static const VTBLEntry kVTBLTable[] =
 
 static const UInt32 kVTBLTableSize = sizeof(kVTBLTable) / sizeof(kVTBLTable[0]);
 
-
-static void __fastcall Hook_SetEditorID(TESForm* form, void* edx, const char* editorID)
+static bool __fastcall Hook_SetEditorID(TESForm* form, void* edx, const char* editorID)
 {
     g_editorIDMap.Capture(editorID, form);
+
+    return true;
 }
 
-static void __fastcall Hook_SetEditorIDCELL(TESForm* form, void* edx, const char* editorID)
+static bool __fastcall Hook_SetEditorIDCELL(TESForm* form, void* edx, const char* editorID)
 {
     g_editorIDMap.Capture(editorID, form);
     ThisStdCall(0x004C9FC0, form, editorID);
+
+    return true;
 }
 
-static void __fastcall Hook_SetEditorIDWRLD(TESForm* form, void* edx, const char* editorID)
+static bool __fastcall Hook_SetEditorIDWRLD(TESForm* form, void* edx, const char* editorID)
 {
     g_editorIDMap.Capture(editorID, form);
     ThisStdCall(0x004EF3C0, form, editorID);
+
+    return true;
 }
 
 const char* __cdecl GetEditorIDFromMapper(TESForm* form)
@@ -184,22 +190,24 @@ const char* __cdecl GetEditorIDFromMapper(TESForm* form)
     return g_editorIDMap.ReverseLookup(form->refID);
 }
 
-static void __fastcall Hook_GetEditorIDWRLD(TESForm* form, void* edx)
+static const char* __fastcall Hook_GetEditorIDWRLD(TESForm* form, void* edx)
 {
     const char* editorID = (const char*)ThisStdCall(0x4EF3B0, form);
     if (!editorID && form)
     {
         editorID = GetEditorIDFromMapper(form);
     }
+    return editorID;
 }
 
-static void __fastcall Hook_GetEditorIDCELL(TESForm* form, void* edx)
+static const char* __fastcall Hook_GetEditorIDCELL(TESForm* form, void* edx)
 {
     const char* editorID = (const char*)ThisStdCall(0x4CCBC0, form);
     if (!editorID && form)
     {
         editorID = GetEditorIDFromMapper(form);
     }
+    return editorID;
 }
 
 __declspec(naked) void Hook_ReturnEmptyString()
@@ -217,6 +225,39 @@ __declspec(naked) void Hook_ReturnEmptyString()
         mov  eax, offset g_emptyString
             retn
     }
+}
+
+static void __cdecl CaptureThunk(TESForm* form, const char* editorID)
+{
+    g_editorIDMap.Capture(editorID, form);
+}
+
+__declspec(naked) void Stub_WeatherEDID()
+{
+    __asm {
+        pushad
+        pushfd
+        push ebx            // editorID buffer
+        push edi            // this
+        call CaptureThunk
+        add  esp, 8
+        popfd
+        popad
+        jmp  dword ptr[g_orcWeatherTarget]
+    }
+}
+
+void EditorIDMap::InstallWeatherEDIDStub()
+{
+    UInt8* p = (UInt8*)0x004EE04E;
+    if (p[0] == 0xE9)
+    {
+        g_orcWeatherTarget = (UInt32)(p + 5) + *(SInt32*)(p + 1);
+        WriteRelJump(0x004EE04E, (UInt32)Stub_WeatherEDID);
+        _MESSAGE("TESWeather EDID stub installed, chaining to %08X", g_orcWeatherTarget);
+    }
+    else
+        _MESSAGE("TESWeather EDID call site not detoured; vtable hook should work");
 }
 
 void EditorIDMapper_Install()
@@ -246,4 +287,5 @@ void EditorIDMapper_Install()
     WriteRelJump(0x004129A0, (UInt32)&Hook_ReturnEmptyString);
 
     _MESSAGE("EditorIDMapper: %u VTBLs patched", kVTBLTableSize);
+
 }

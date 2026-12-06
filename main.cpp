@@ -11,6 +11,31 @@ OBSEMessagingInterface* g_msgIntfc = nullptr;
 OBSEScriptInterface* g_scriptIntfc = nullptr;
 OBSEStringVarInterface* g_strVarIntfc = nullptr;
 
+static bool ParseHexFormID(const char* str, UInt32& out)
+{
+    if (str[0] == '0' && (str[1] == 'x' || str[1] == 'X'))
+        str += 2;
+
+    size_t len = strlen(str);
+    if (len == 0 || len > 8)
+        return false;
+
+    UInt32 val = 0;
+    for (; *str; ++str)
+    {
+        char c = *str;
+        UInt32 d;
+        if (c >= '0' && c <= '9')      d = c - '0';
+        else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+        else return false;
+        val = (val << 4) | d;
+    }
+
+    out = val;
+    return val != 0;
+}
+
 static bool Cmd_GetRuntimeEditorID_Execute(COMMAND_ARGS)
 {
     TESForm* BaseObject = NULL;
@@ -42,12 +67,76 @@ static bool Cmd_GetRuntimeEditorID_Execute(COMMAND_ARGS)
             }
             EditorID = fallbackForm->GetEditorID();
             if (EditorID == NULL)
+            {
                 EditorID = fallbackForm->GetEditorID2();
+            }
         }
     }
 
     if (EditorID == NULL)
         g_strVarIntfc->Assign(PASS_COMMAND_ARGS, "");
+    else
+    {
+        g_strVarIntfc->Assign(PASS_COMMAND_ARGS, EditorID);
+
+        if (IsConsoleMode())
+            Console_Print("EditorID: %s", EditorID);
+    }
+
+    return true;
+}
+
+
+static bool Cmd_GetRuntimeEditorIDFromString_Execute(COMMAND_ARGS)
+{
+    char input[512] = { 0 };
+
+    if (!g_scriptIntfc->ExtractArgsEx(paramInfo, arg1, opcodeOffsetPtr, scriptObj, eventList, &input))
+    {
+        g_strVarIntfc->Assign(PASS_COMMAND_ARGS, "");
+        return true;
+    }
+
+    TESForm* form = NULL;
+
+    if (input[0] != '\0')
+    {
+        UInt32 formID = g_editorIDMap.Lookup(input);
+        if (formID == 0)
+            ParseHexFormID(input, formID);
+
+        if (formID != 0)
+            form = LookupFormByID(formID);
+    }
+    else if (thisObj)
+    {
+        form = thisObj;
+    }
+
+    if (form && form->IsReference())
+    {
+        TESObjectREFR* refr = OBLIVION_CAST(form, TESForm, TESObjectREFR);
+        if (refr && refr->baseForm)
+            form = refr->baseForm;
+    }
+
+    const char* EditorID = NULL;
+    if (form)
+    {
+        EditorID = g_editorIDMap.ReverseLookup(form->refID);
+        if (EditorID == NULL)
+            EditorID = form->GetEditorID();
+        if (EditorID == NULL)
+            EditorID = form->GetEditorID2();
+    }
+
+    if (EditorID == NULL)
+    {
+        g_strVarIntfc->Assign(PASS_COMMAND_ARGS, "");
+
+        if (IsConsoleMode())
+            Console_Print("GetRuntimeEditorID: no editor ID found");
+    }
     else
     {
         g_strVarIntfc->Assign(PASS_COMMAND_ARGS, EditorID);
@@ -72,9 +161,10 @@ static bool Cmd_GetRuntimeForm_Execute(COMMAND_ARGS)
         return true;
 
     UInt32 formID = g_editorIDMap.Lookup(editorID);
-    TESForm* form = NULL;
-    if (formID != 0)
-        form = LookupFormByID(formID);
+    if (formID == 0)
+        ParseHexFormID(editorID, formID);
+
+    TESForm* form = formID ? LookupFormByID(formID) : NULL;
     if (form)
     {
         *refResult = form->refID;
@@ -89,6 +179,11 @@ static bool Cmd_GetRuntimeForm_Execute(COMMAND_ARGS)
 static ParamInfo kParams_GetRuntimeEditorID[1] =
 {
     {	"base object",	kParamType_InventoryObject,	1	},
+};
+
+static ParamInfo kParams_GetRuntimeEditorIDFromString[1] =
+{
+    { "formID",	kParamType_String,	1 },
 };
 
 static ParamInfo kParams_GetRuntimeForm[1] =
@@ -107,6 +202,19 @@ CommandInfo kCommandInfo_GetRuntimeEditorID =
     kParams_GetRuntimeEditorID,
 
     Cmd_GetRuntimeEditorID_Execute
+};
+
+CommandInfo kCommandInfo_GetRuntimeEditorIDFromString =
+{
+    "GetRuntimeEditorIDFromString",
+    "",
+    0,
+    "Returns the editorID of a form string (supports formIDs)",
+    0,
+    1,
+    kParams_GetRuntimeEditorIDFromString,
+
+    Cmd_GetRuntimeEditorIDFromString_Execute
 };
 
 CommandInfo kCommandInfo_GetRuntimeForm =
@@ -208,6 +316,10 @@ void MessageHandlerOBSE(OBSEMessagingInterface::Message* msg)
 
         g_msgIntfc->RegisterListener(g_pluginHandle, nullptr, MessageHandler);
     }
+    if (msg->type == OBSEMessagingInterface::kMessage_PostPostLoad)
+    {
+        EditorIDMap::InstallWeatherEDIDStub();
+    }
 }
 
 extern "C"
@@ -270,12 +382,14 @@ extern "C"
 
         obse->SetOpcodeBase(0x2740);
         obse->RegisterTypedCommand(&kCommandInfo_GetRuntimeEditorID, kRetnType_String);
+        obse->RegisterTypedCommand(&kCommandInfo_GetRuntimeEditorIDFromString, kRetnType_String);
         obse->RegisterTypedCommand(&kCommandInfo_GetRuntimeForm, kRetnType_Form);
 
 
         EditorIDMapper::Init(g_msgIntfc, g_pluginHandle);
 
         _MESSAGE("EditorIDMapper loaded successfully");
+
         return true;
     }
 

@@ -37,6 +37,8 @@ public:
 
     std::size_t Size() const { return m_formIDMap.size(); }
 
+    static void InstallWeatherEDIDStub();
+
 private:
     static std::string ToLower(const char* s);
 
